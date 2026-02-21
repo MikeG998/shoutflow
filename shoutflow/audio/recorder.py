@@ -24,6 +24,7 @@ class AudioRecorder:
         self.channels = channels
         self._frames: list[np.ndarray] = []
         self._is_recording = False
+        self._is_paused = False
         self._stream: Optional[sd.InputStream] = None
         self._lock = threading.Lock()
         self._start_time: float = 0.0
@@ -31,6 +32,10 @@ class AudioRecorder:
     @property
     def is_recording(self) -> bool:
         return self._is_recording
+
+    @property
+    def is_paused(self) -> bool:
+        return self._is_paused
 
     @property
     def duration(self) -> float:
@@ -49,6 +54,7 @@ class AudioRecorder:
 
             self._frames = []
             self._is_recording = True
+            self._is_paused = False
             self._start_time = time.time()
 
             self._stream = sd.InputStream(
@@ -69,6 +75,7 @@ class AudioRecorder:
                 return None
 
             self._is_recording = False
+            self._is_paused = False
 
             if self._stream:
                 self._stream.stop()
@@ -92,11 +99,25 @@ class AudioRecorder:
             self._frames = []
             return wav_bytes
 
+    def pause(self):
+        """Pause recording — the mic stream stays open but frames are discarded."""
+        with self._lock:
+            if self._is_recording and not self._is_paused:
+                self._is_paused = True
+                log.info("Recording paused")
+
+    def resume(self):
+        """Resume a paused recording."""
+        with self._lock:
+            if self._is_recording and self._is_paused:
+                self._is_paused = False
+                log.info("Recording resumed")
+
     def _audio_callback(self, indata: np.ndarray, frames: int, time_info, status):
         """Callback invoked by sounddevice for each audio block."""
         if status:
             log.debug("Audio status: %s", status)
-        if self._is_recording:
+        if self._is_recording and not self._is_paused:
             # indata shape is (frames, channels), flatten to mono
             self._frames.append(indata[:, 0].copy())
 

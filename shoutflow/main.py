@@ -13,6 +13,7 @@ from shoutflow.ai.transcriber import Transcriber
 from shoutflow.ai.processor import PostProcessor
 from shoutflow.config.settings import SettingsManager
 from shoutflow.config.dictionary import DictionaryManager
+from shoutflow.config.history import HistoryManager
 from shoutflow.config.snippets import SnippetManager
 from shoutflow.input.hotkey import HotkeyListener
 from shoutflow.input.injector import TextInjector
@@ -39,6 +40,7 @@ class ShoutFlow:
         self._settings_mgr = SettingsManager()
         self._dictionary_mgr = DictionaryManager(self._settings_mgr.data_dir)
         self._snippet_mgr = SnippetManager(self._settings_mgr.data_dir)
+        self._history_mgr = HistoryManager(self._settings_mgr.data_dir)
 
         self._settings = self._settings_mgr.settings
 
@@ -79,6 +81,8 @@ class ShoutFlow:
         )
         self._overlay = None
         self._settings_window = None
+        self._island = None
+        self._island_settings = None
 
         self._enabled = True
         self._is_processing = False
@@ -110,8 +114,22 @@ class ShoutFlow:
             from shoutflow.ui.overlay import RecordingOverlay
             self._overlay = RecordingOverlay()
             self._overlay.init_ui(self._qt_app)
+
+            from shoutflow.ui.island import ControlIsland, IslandSettingsPopup
+            self._island = ControlIsland(history_mgr=self._history_mgr)
+            self._island.on_record = self._on_recording_start
+            self._island.on_pause = self._on_recording_pause
+            self._island.on_resume = self._on_recording_resume
+            self._island.on_stop = self._on_recording_stop
+            self._island.on_open_settings = self._open_island_settings
+            self._island.init_ui(self._qt_app)
+
+            self._island_settings = IslandSettingsPopup(
+                self._settings_mgr,
+                on_save=self._on_island_settings_saved,
+            )
         except ImportError:
-            log.warning("PyQt6 not available - overlay disabled")
+            log.warning("PyQt6 not available - overlay and island disabled")
 
         # Start hotkey listener
         self._hotkey.start()
@@ -134,8 +152,8 @@ class ShoutFlow:
                 self._quit()
 
     def _on_recording_start(self):
-        """Called when the user presses the hotkey to start recording."""
-        if not self._enabled or self._is_processing:
+        """Called when the user presses the hotkey or clicks Record."""
+        if not self._enabled or self._is_processing or self._recorder.is_recording:
             return
 
         # Remember which window is focused
@@ -143,6 +161,9 @@ class ShoutFlow:
 
         self._recorder.start()
         self._tray.set_recording(True)
+
+        if self._island:
+            self._island.set_state("recording")
 
         if self._overlay and self._settings.show_overlay:
             self._overlay.show()
@@ -153,13 +174,36 @@ class ShoutFlow:
         if self._recording_window:
             log.info("Recording in: %s (%s)", self._recording_window.title[:50], self._recording_window.process_name)
 
+    def _on_recording_pause(self):
+        """Pause the current recording (island button only)."""
+        if self._recorder.is_recording and not self._recorder.is_paused:
+            self._recorder.pause()
+            if self._island:
+                self._island.set_state("paused")
+            if self._overlay and self._settings.show_overlay:
+                self._overlay.update_status("  Paused")
+            log.info("Recording paused via island")
+
+    def _on_recording_resume(self):
+        """Resume a paused recording (island button only)."""
+        if self._recorder.is_recording and self._recorder.is_paused:
+            self._recorder.resume()
+            if self._island:
+                self._island.set_state("recording")
+            if self._overlay and self._settings.show_overlay:
+                self._overlay.show()
+            log.info("Recording resumed via island")
+
     def _on_recording_stop(self):
-        """Called when the user releases the hotkey to stop recording."""
+        """Called when the user releases the hotkey or clicks Stop."""
         if not self._recorder.is_recording:
             return
 
         self._is_processing = True
         self._tray.set_processing()
+
+        if self._island:
+            self._island.set_state("processing")
 
         if self._overlay and self._settings.show_overlay:
             self._overlay.update_status("  Processing...")
@@ -203,9 +247,9 @@ class ShoutFlow:
 
             # Step 2: Post-process with GPT (if enabled)
             final_text = raw_text
+            tone = "general"
             if self._settings.post_processing and self._processor:
                 # Determine tone from active window
-                tone = "general"
                 if self._recording_window:
                     tone = detect_tone(
                         self._recording_window.process_name,
@@ -232,7 +276,12 @@ class ShoutFlow:
 
             log.info("Final text (%d chars): '%s'", len(final_text), final_text[:100])
 
-            # Step 3: Inject into active application
+            # Step 3: Record in history
+            self._history_mgr.add(final_text, tone=tone)
+            if self._island:
+                self._island.notify_new_entry()
+
+            # Step 4: Inject into active application
             # Small delay to ensure the target window regains focus
             time.sleep(0.15)
             self._injector.inject(final_text)
@@ -246,11 +295,13 @@ class ShoutFlow:
         """Reset state after processing completes."""
         self._is_processing = False
         self._tray.set_recording(False)
+        if self._island:
+            self._island.set_state("idle")
         if self._overlay:
             self._overlay.hide()
 
     def _open_settings(self):
-        """Open the settings window."""
+        """Open the full settings window (from tray menu)."""
         try:
             from shoutflow.ui.settings import SettingsWindow
 
@@ -263,6 +314,37 @@ class ShoutFlow:
             self._settings_window.show()
         except Exception as e:
             log.error("Failed to open settings: %s", e)
+
+    def _open_island_settings(self):
+        """Open the quick-settings popup anchored to the island."""
+        if self._island_settings and self._island:
+            self._island_settings.show(self._island.widget)
+
+    def _on_island_settings_saved(self):
+        """Re-apply settings after the island popup saves."""
+        s = self._settings_mgr.settings
+
+        # Restart hotkey listener with new combo / mode
+        self._hotkey.stop()
+        self._hotkey = HotkeyListener(
+            hotkey_combo=s.hotkey_combination,
+            mode=s.hotkey_mode,
+            on_start=self._on_recording_start,
+            on_stop=self._on_recording_stop,
+        )
+        self._hotkey.start()
+
+        # Reinitialise AI clients if the API key changed
+        api_key = self._settings_mgr.get_api_key()
+        if api_key:
+            self._transcriber = Transcriber(api_key, s.whisper_model)
+            self._processor = PostProcessor(api_key, s.gpt_model)
+
+        log.info(
+            "Island settings applied (hotkey=%s, mode=%s)",
+            s.hotkey_combination,
+            s.hotkey_mode,
+        )
 
     def _toggle_enabled(self, enabled: bool):
         """Toggle ShoutFlow on/off."""
