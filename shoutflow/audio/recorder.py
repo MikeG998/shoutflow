@@ -13,21 +13,51 @@ from shoutflow.utils.logger import log
 
 
 class AudioRecorder:
-    """Records audio from the default microphone.
+    """Records audio from a microphone.
 
     Captures 16-bit PCM audio at the configured sample rate.
     Provides the recording as an in-memory WAV file for the Whisper API.
     """
 
-    def __init__(self, sample_rate: int = 16000, channels: int = 1):
+    def __init__(self, sample_rate: int = 16000, channels: int = 1, device: Optional[int] = None):
         self.sample_rate = sample_rate
         self.channels = channels
+        self.device = device  # None = system default
         self._frames: list[np.ndarray] = []
         self._is_recording = False
         self._is_paused = False
         self._stream: Optional[sd.InputStream] = None
         self._lock = threading.Lock()
         self._start_time: float = 0.0
+
+    @staticmethod
+    def list_input_devices() -> list[dict]:
+        """Return a list of available audio input devices.
+
+        Each entry is a dict with keys: 'index', 'name', 'max_input_channels'.
+        Only devices with at least one input channel are included.
+        """
+        devices = sd.query_devices()
+        inputs = []
+        for i, dev in enumerate(devices):
+            if dev["max_input_channels"] > 0:
+                inputs.append({
+                    "index": i,
+                    "name": dev["name"],
+                    "max_input_channels": dev["max_input_channels"],
+                })
+        return inputs
+
+    @staticmethod
+    def resolve_device_by_name(name: str) -> Optional[int]:
+        """Resolve a device name to its sounddevice index, or None if not found."""
+        if not name:
+            return None
+        for dev in AudioRecorder.list_input_devices():
+            if dev["name"] == name:
+                return dev["index"]
+        log.warning("Configured mic device '%s' not found, falling back to default", name)
+        return None
 
     @property
     def is_recording(self) -> bool:
@@ -46,7 +76,7 @@ class AudioRecorder:
         return total_samples / self.sample_rate
 
     def start(self):
-        """Start recording from the default microphone."""
+        """Start recording from the configured microphone."""
         with self._lock:
             if self._is_recording:
                 log.warning("Already recording")
@@ -63,9 +93,14 @@ class AudioRecorder:
                 dtype="int16",
                 callback=self._audio_callback,
                 blocksize=1024,
+                device=self.device,
             )
             self._stream.start()
-            log.info("Recording started (rate=%d, ch=%d)", self.sample_rate, self.channels)
+            log.info(
+                "Recording started (rate=%d, ch=%d, device=%s)",
+                self.sample_rate, self.channels,
+                self.device if self.device is not None else "default",
+            )
 
     def stop(self) -> Optional[bytes]:
         """Stop recording and return WAV file bytes, or None if no audio."""

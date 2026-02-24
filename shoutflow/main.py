@@ -53,9 +53,11 @@ class ShoutFlow:
             )
 
         # Initialize components
+        mic_device = AudioRecorder.resolve_device_by_name(self._settings.mic_device_name)
         self._recorder = AudioRecorder(
             sample_rate=self._settings.sample_rate,
             channels=self._settings.channels,
+            device=mic_device,
         )
 
         self._transcriber = None
@@ -78,6 +80,7 @@ class ShoutFlow:
             on_settings=self._open_settings,
             on_quit=self._quit,
             on_toggle_enabled=self._toggle_enabled,
+            settings_mgr=self._settings_mgr,
         )
         self._overlay = None
         self._settings_window = None
@@ -99,6 +102,7 @@ class ShoutFlow:
         log.info("Hotkey: %s (%s mode)", self._settings.hotkey_combination, self._settings.hotkey_mode)
         log.info("Post-processing: %s", "enabled" if self._settings.post_processing else "disabled")
         log.info("Developer mode: %s", "enabled" if self._settings.developer_mode else "disabled")
+        log.info("Output style: %s", self._settings.active_style or "none")
 
         api_key = self._settings_mgr.get_api_key()
         if api_key:
@@ -262,12 +266,16 @@ class ShoutFlow:
                         # Keep general unless in a known dev app
                         pass
 
+                active_style = self._settings.active_style or "none"
                 final_text = self._processor.process(
                     raw_text,
                     tone=tone,
                     custom_words=self._dictionary_mgr.words or None,
                     snippet_map=self._snippet_mgr.get_map(),
+                    style=active_style,
                 )
+                if active_style != "none":
+                    log.info("Applied output style: %s", active_style)
 
             if not final_text:
                 log.warning("Post-processing returned empty text")
@@ -340,10 +348,19 @@ class ShoutFlow:
             self._transcriber = Transcriber(api_key, s.whisper_model)
             self._processor = PostProcessor(api_key, s.gpt_model)
 
+        # Re-create recorder with the (possibly changed) mic device
+        mic_device = AudioRecorder.resolve_device_by_name(s.mic_device_name)
+        self._recorder = AudioRecorder(
+            sample_rate=s.sample_rate,
+            channels=s.channels,
+            device=mic_device,
+        )
+
         log.info(
-            "Island settings applied (hotkey=%s, mode=%s)",
+            "Island settings applied (hotkey=%s, mode=%s, mic=%s)",
             s.hotkey_combination,
             s.hotkey_mode,
+            s.mic_device_name or "default",
         )
 
     def _toggle_enabled(self, enabled: bool):

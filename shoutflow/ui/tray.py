@@ -5,6 +5,7 @@ from typing import Callable, Optional
 
 from PIL import Image, ImageDraw
 
+from shoutflow.ai.prompts import STYLE_MAP, STYLE_DISPLAY_NAMES
 from shoutflow.utils.logger import log
 
 try:
@@ -62,18 +63,54 @@ class SystemTray:
         on_settings: Optional[Callable] = None,
         on_quit: Optional[Callable] = None,
         on_toggle_enabled: Optional[Callable] = None,
+        settings_mgr=None,
     ):
         self._on_settings = on_settings
         self._on_quit = on_quit
         self._on_toggle_enabled = on_toggle_enabled
+        self._settings_mgr = settings_mgr
         self._icon: Optional[pystray.Icon] = None
         self._enabled = True
+
+    def _set_style(self, style_key: str):
+        """Change the active output style and persist it."""
+        if self._settings_mgr:
+            self._settings_mgr.update(active_style=style_key)
+            display = STYLE_DISPLAY_NAMES.get(style_key, style_key)
+            log.info("Output style changed to: %s", display)
+
+    def _make_style_setter(self, style_key: str):
+        """Create a pystray callback for a specific style."""
+        def callback(icon, item):
+            self._set_style(style_key)
+        return callback
+
+    def _is_style_checked(self, style_key: str):
+        """Create a callable that checks if a style is the active one."""
+        def checker(item):
+            if self._settings_mgr:
+                return self._settings_mgr.settings.active_style == style_key
+            return style_key == "none"
+        return checker
 
     def start(self):
         """Start the system tray icon. Blocks the calling thread."""
         if not HAS_PYSTRAY:
             log.warning("Cannot start system tray - pystray not available")
             return
+
+        # Build style submenu items
+        style_items = []
+        for key in STYLE_MAP:
+            display = STYLE_DISPLAY_NAMES.get(key, key)
+            style_items.append(
+                MenuItem(
+                    display,
+                    self._make_style_setter(key),
+                    checked=self._is_style_checked(key),
+                    radio=True,
+                )
+            )
 
         menu = Menu(
             MenuItem(
@@ -86,6 +123,7 @@ class SystemTray:
                 lambda item: "Disable" if self._enabled else "Enable",
                 self._toggle_enabled,
             ),
+            MenuItem("Output Style", Menu(*style_items)),
             MenuItem("Settings...", self._open_settings),
             Menu.SEPARATOR,
             MenuItem("Quit", self._quit),

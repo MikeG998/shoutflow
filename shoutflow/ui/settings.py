@@ -2,6 +2,8 @@
 
 from typing import Optional, Callable
 
+from shoutflow.ai.prompts import STYLE_MAP, STYLE_DISPLAY_NAMES
+from shoutflow.audio.recorder import AudioRecorder
 from shoutflow.config.settings import SettingsManager
 from shoutflow.config.dictionary import DictionaryManager
 from shoutflow.config.snippets import SnippetManager
@@ -98,6 +100,26 @@ class SettingsWindow:
 
         layout.addWidget(api_group)
 
+        # Audio / Microphone group
+        audio_group = QGroupBox("Audio")
+        audio_layout = QFormLayout(audio_group)
+
+        self._mic_input = QComboBox()
+        self._mic_input.addItem("System Default", "")
+        try:
+            for dev in AudioRecorder.list_input_devices():
+                self._mic_input.addItem(dev["name"], dev["name"])
+        except Exception as e:
+            log.warning("Could not enumerate audio devices: %s", e)
+
+        # Select the currently configured device
+        current_mic_idx = self._mic_input.findData(s.mic_device_name)
+        if current_mic_idx >= 0:
+            self._mic_input.setCurrentIndex(current_mic_idx)
+        audio_layout.addRow("Microphone:", self._mic_input)
+
+        layout.addWidget(audio_group)
+
         # Hotkey group
         hotkey_group = QGroupBox("Hotkey")
         hotkey_layout = QFormLayout(hotkey_group)
@@ -133,6 +155,33 @@ class SettingsWindow:
         behavior_layout.addWidget(self._overlay_cb)
 
         layout.addWidget(behavior_group)
+
+        # Output Style group
+        style_group = QGroupBox("Output Style")
+        style_layout = QFormLayout(style_group)
+
+        self._style_input = QComboBox()
+        # Populate with style keys and display names
+        for key in STYLE_MAP:
+            display = STYLE_DISPLAY_NAMES.get(key, key)
+            self._style_input.addItem(display, key)
+        # Set current value
+        current_idx = self._style_input.findData(s.active_style)
+        if current_idx >= 0:
+            self._style_input.setCurrentIndex(current_idx)
+        style_layout.addRow("Active Style:", self._style_input)
+
+        style_hint = QLabel(
+            "Styles transform your voice into a specific output format.\n"
+            "\"None\" uses standard tone-based cleanup."
+        )
+        style_hint.setWordWrap(True)
+        font = style_hint.font()
+        font.setPointSize(font.pointSize() - 1)
+        style_hint.setFont(font)
+        style_layout.addRow(style_hint)
+
+        layout.addWidget(style_group)
         layout.addStretch()
 
         return widget
@@ -227,12 +276,14 @@ class SettingsWindow:
         self._settings_mgr.update(
             openai_api_key=self._api_key_input.text().strip(),
             gpt_model=self._gpt_model_input.currentText(),
+            mic_device_name=self._mic_input.currentData(),
             hotkey_combination=self._hotkey_input.text().strip(),
             hotkey_mode=self._mode_input.currentText(),
             post_processing=self._post_processing_cb.isChecked(),
             developer_mode=self._developer_mode_cb.isChecked(),
             play_sounds=self._sounds_cb.isChecked(),
             show_overlay=self._overlay_cb.isChecked(),
+            active_style=self._style_input.currentData(),
         )
         log.info("Settings saved from UI")
         if self._dialog:

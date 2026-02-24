@@ -24,9 +24,10 @@ class Settings:
     # API
     openai_api_key: str = ""
     whisper_model: str = "whisper-1"
-    gpt_model: str = "gpt-4o-mini"
+    gpt_model: str = "gpt-5.2"
 
     # Audio
+    mic_device_name: str = ""  # empty = system default microphone
     sample_rate: int = 16000
     channels: int = 1
     silence_threshold: float = 0.01
@@ -42,6 +43,10 @@ class Settings:
     play_sounds: bool = True
     post_processing: bool = True
     developer_mode: bool = True
+
+    # Output style — transforms transcription into a specific format
+    # "none" = standard tone-based cleanup, or "whatsapp", "email_reply", "vibe_coding"
+    active_style: str = "none"
 
     # UI
     show_overlay: bool = True

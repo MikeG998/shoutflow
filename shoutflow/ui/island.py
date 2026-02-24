@@ -9,6 +9,8 @@ from typing import Optional, Callable
 
 import pyperclip
 
+from shoutflow.ai.prompts import STYLE_MAP, STYLE_DISPLAY_NAMES
+from shoutflow.audio.recorder import AudioRecorder
 from shoutflow.config.history import HistoryManager
 from shoutflow.config.settings import SettingsManager
 from shoutflow.utils.logger import log
@@ -779,7 +781,7 @@ class IslandSettingsPopup:
 
         self._dialog = QDialog()
         self._dialog.setWindowTitle("ShoutFlow Settings")
-        self._dialog.setFixedSize(300, 200)
+        self._dialog.setFixedSize(300, 280)
         self._dialog.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -821,6 +823,27 @@ class IslandSettingsPopup:
         self._mode_input.setCurrentText(s.hotkey_mode)
         form.addRow("Mode:", self._mode_input)
 
+        self._mic_input = QComboBox()
+        self._mic_input.addItem("System Default", "")
+        try:
+            for dev in AudioRecorder.list_input_devices():
+                self._mic_input.addItem(dev["name"], dev["name"])
+        except Exception as e:
+            log.warning("Could not enumerate audio devices: %s", e)
+        current_mic_idx = self._mic_input.findData(s.mic_device_name)
+        if current_mic_idx >= 0:
+            self._mic_input.setCurrentIndex(current_mic_idx)
+        form.addRow("Mic:", self._mic_input)
+
+        self._style_input = QComboBox()
+        for key in STYLE_MAP:
+            display = STYLE_DISPLAY_NAMES.get(key, key)
+            self._style_input.addItem(display, key)
+        current_idx = self._style_input.findData(s.active_style)
+        if current_idx >= 0:
+            self._style_input.setCurrentIndex(current_idx)
+        form.addRow("Style:", self._style_input)
+
         vbox.addLayout(form)
 
         btn_row = QHBoxLayout()
@@ -849,7 +872,7 @@ class IslandSettingsPopup:
             pos = anchor.mapToGlobal(QPoint(0, 0))
             self._dialog.move(
                 pos.x() + (anchor.width() - 300) // 2,
-                pos.y() - 210,
+                pos.y() - 290,
             )
 
         self._dialog.show()
@@ -859,6 +882,8 @@ class IslandSettingsPopup:
             openai_api_key=self._api_input.text().strip(),
             hotkey_combination=self._hotkey_input.text().strip(),
             hotkey_mode=self._mode_input.currentText(),
+            mic_device_name=self._mic_input.currentData(),
+            active_style=self._style_input.currentData(),
         )
         log.info("Quick settings saved")
         if self._on_save:

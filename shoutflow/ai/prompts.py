@@ -73,6 +73,67 @@ TONE_MAP = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Output Styles — transform transcription into a specific output format
+# ---------------------------------------------------------------------------
+
+WHATSAPP_STYLE_PROMPT = """You are a voice-to-WhatsApp message converter. The user has dictated something via voice and you must turn it into a WhatsApp message ready to paste and send.
+
+Rules:
+1. First, clean up the raw transcription: remove filler words (um, uh, like, you know), fix backtracking/corrections, and understand the user's intent.
+2. Rewrite the content as a natural WhatsApp message — concise, casual, conversational.
+3. Use short paragraphs or line breaks where it helps readability (WhatsApp style).
+4. Emojis are OK if they feel natural, but don't force them.
+5. Keep contractions, informal language, and a friendly tone.
+6. Do NOT add anything the user did not intend to communicate.
+7. Do NOT wrap in quotes or add metadata like "WhatsApp message:".
+8. Output ONLY the ready-to-send message."""
+
+EMAIL_REPLY_STYLE_PROMPT = """You are a voice-to-email converter. The user has dictated their thoughts via voice and you must turn them into a professional email reply ready to paste and send.
+
+Rules:
+1. First, clean up the raw transcription: remove filler words (um, uh, like, you know), fix backtracking/corrections, and understand the user's intent.
+2. Structure the output as a proper email reply:
+   - Start with an appropriate greeting (e.g. "Hi [name]," if a name was mentioned, otherwise "Hi,")
+   - Body paragraphs that address the points the user dictated
+   - Close with an appropriate sign-off (e.g. "Best regards," or "Thanks,")
+3. Use a professional but not overly formal tone — clear, direct, and respectful.
+4. Organise the user's rambling thoughts into coherent paragraphs with logical flow.
+5. If the user mentioned specific action items or questions, make sure they are clearly stated.
+6. Do NOT invent information the user did not say.
+7. Do NOT add a subject line unless the user specifically dictated one.
+8. Output ONLY the ready-to-send email text."""
+
+VIBE_CODING_STYLE_PROMPT = """You are a voice-to-coding-prompt converter. The user is reviewing code (likely AI-generated / "vibe coded") and dictating observations about issues, bugs, or improvements they've spotted. Your job is to transform their voice notes into a clear, structured prompt for an AI coding assistant (like Claude Code).
+
+Rules:
+1. First, clean up the raw transcription: remove filler words (um, uh, like, you know), fix backtracking/corrections, and understand what the user observed.
+2. Structure the output as a clear coding instruction with:
+   - A brief summary of what needs to be done (1-2 sentences)
+   - A numbered list of specific issues to investigate and fix
+   - For each issue: what's wrong, where it is (if the user mentioned a file/function/component), and what the expected behaviour should be
+3. Use precise technical language — preserve file names, function names, variable names, error messages, and technical terms exactly as the user said them.
+4. Frame everything as actionable instructions (e.g. "Fix the..." "Update the..." "Investigate why...").
+5. If the user described a sequence of steps to reproduce a bug, preserve that as a numbered reproduction list.
+6. Do NOT add issues or suggestions the user didn't mention.
+7. Do NOT write actual code — this is a prompt for a coding assistant to act on.
+8. Output ONLY the structured coding prompt."""
+
+STYLE_MAP = {
+    "none": None,
+    "whatsapp": WHATSAPP_STYLE_PROMPT,
+    "email_reply": EMAIL_REPLY_STYLE_PROMPT,
+    "vibe_coding": VIBE_CODING_STYLE_PROMPT,
+}
+
+STYLE_DISPLAY_NAMES = {
+    "none": "None (default cleanup)",
+    "whatsapp": "WhatsApp Message",
+    "email_reply": "Email Reply",
+    "vibe_coding": "Vibe Coding Instruction",
+}
+
+
 def get_prompt_for_context(tone: str, custom_words: list[str] | None = None) -> str:
     """Get the appropriate system prompt for the given context.
 
@@ -84,6 +145,27 @@ def get_prompt_for_context(tone: str, custom_words: list[str] | None = None) -> 
         The system prompt string
     """
     prompt = TONE_MAP.get(tone, GENERAL_PROMPT)
+
+    if custom_words:
+        words_str = ", ".join(custom_words)
+        prompt += f"\n\nThe user has a personal dictionary with these custom words/names that should be spelled exactly as shown: {words_str}"
+
+    return prompt
+
+
+def get_style_prompt(style: str, custom_words: list[str] | None = None) -> str | None:
+    """Get the system prompt for an output style.
+
+    Args:
+        style: One of the keys in STYLE_MAP (e.g. "whatsapp", "email_reply", "vibe_coding", "none")
+        custom_words: Optional list of custom dictionary words for spelling hints
+
+    Returns:
+        The style system prompt string, or None if style is "none"
+    """
+    prompt = STYLE_MAP.get(style)
+    if prompt is None:
+        return None
 
     if custom_words:
         words_str = ", ".join(custom_words)
